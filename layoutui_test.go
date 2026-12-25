@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,6 +80,9 @@ func TestFile(t *testing.T) {
 		return m, func(path string) (int, string) {
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			if size := w.Header().Get("Content-Length"); size != "" && size != strconv.Itoa(w.Body.Len()) {
+				t.Errorf("%s: the browser gets only %s of %d bytes", path, size, w.Body.Len())
+			}
 			return w.Code, w.Body.String()
 		}, err
 	}
@@ -129,8 +133,28 @@ func TestFile(t *testing.T) {
 	if content, _ := os.ReadFile(file); version(content) != first || strings.Contains(string(content), "version") {
 		t.Error("the file changed: ", string(content))
 	}
-	if err := os.WriteFile(file, []byte(`{"pagez":{}}`), 0o600); err != nil {
-		t.Fatal(err)
+	hand := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.looked.Store(0)
+	}
+	if _, page := get("/home"); strings.Contains(page, "setInterval") {
+		t.Error("hot reload without Watch")
+	}
+	m.Watch("/dev/version")
+	before := m.Version()
+	hand(`{"themeCSS":":root{--nz-bg:red}","pages":{"/new":{"items":[{"ui":"/a"}]}}}`)
+	if code, page := get("/new"); code != 200 || !strings.Contains(page, `fetch("/dev/version")`) || m.ThemeCSS() != ":root{--nz-bg:red}" || m.Version() == before {
+		t.Error("the file is not read again: ", code, m.ThemeCSS())
+	}
+	if code, _ := get("/home"); code != 404 {
+		t.Error("the old page is still there: ", code)
+	}
+	hand(`{"pagez":{}}`)
+	if code, _ := get("/new"); code != 200 {
+		t.Error("a wrong file removed the page: ", code)
 	}
 	if _, _, err := start(); err == nil {
 		t.Error("accepted a wrong file")

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,7 +57,7 @@ type Item struct {
 	Row    int    `json:"row,omitempty"`    // 1 = first row
 	Width  int    `json:"width,omitempty"`  // columns, all (default)
 	Rows   int    `json:"rows,omitempty"`   // rows, 1 (default)
-	Height string `json:"height,omitempty"` // "" (default): as high as the UI, at most the window | "full": no limit | "36rem"
+	Height string `json:"height,omitempty"` // "" (default): as high as the UI, at most the window | "full": no limit, with RowHeight cards below move down | "36rem"
 	Title  string `json:"title,omitempty"`  // for screen readers, the address (default)
 	CSS    string `json:"css,omitempty"`    // ".toolbar{display:none}", for this card only
 }
@@ -96,7 +98,16 @@ type Config struct {
 type Module struct {
 	config Config
 	mu     sync.Mutex
-	shown  atomic.Pointer[map[string]shown]
+	stamp  string       // which file is shown, under mu
+	looked atomic.Int64 // when the file was checked
+	state  atomic.Pointer[state]
+	watch  string // address that answers Version, "" = no hot reload
+}
+
+// state [Private]: everything that is shown now.
+type state struct {
+	pages    map[string]shown
+	themeCSS string
 }
 
 // shown [Private]: one finished page; own reports if the address has its own UI.
@@ -132,22 +143,23 @@ func (m *Module) Init() error {
 	if c.Theme != "auto" && c.Theme != "light" && c.Theme != "dark" {
 		return fmt.Errorf("layout-ui: unknown Theme %q", c.Theme)
 	}
-	layout, err := m.Layout()
-	if err != nil {
-		return err
-	}
-	if err := m.show(layout); err != nil {
+	if err := m.load(); err != nil {
 		return err
 	}
 	c.Router.Use(func(g *gin.Context) {
-		page, ok := (*m.shown.Load())[g.Request.URL.Path]
+		m.reload()
+		page, ok := m.state.Load().pages[g.Request.URL.Path]
 		if ok && g.Request.Method == http.MethodGet && !(page.own && g.Request.URL.Query().Has(cardQuery)) {
-			send(g, page.html)
+			html := page.html
+			if m.watch != "" {
+				html = fmt.Appendf(slices.Clip(html), hotReload, m.watch, m.Version())
+			}
+			send(g, html)
 			g.Abort()
 		}
 	})
 	for path := range c.Pages {
-		if !(*m.shown.Load())[path].own {
+		if !m.state.Load().pages[path].own {
 			c.Router.GET(path, func(g *gin.Context) { g.Status(http.StatusNotFound) }) // answered above
 		}
 	}
@@ -159,6 +171,67 @@ func (m *Module) Pages() map[string]Page { return maps.Clone(m.config.Pages) }
 
 // CSS [Public]: returns Config.CSS, for an editor.
 func (m *Module) CSS() string { return m.config.CSS }
+
+// ThemeCSS [Public]: returns the saved theme, for themeui.Config{CSS: layout.ThemeCSS}.
+func (m *Module) ThemeCSS() string {
+	if now := m.state.Load(); now != nil {
+		return now.themeCSS
+	}
+	return ""
+}
+
+// started [Private]: another value after a restart of the app.
+var started = time.Now().UnixNano()
+
+// hotReload [Private]: reloads the page when the version is another one.
+const hotReload = `<script>setInterval(async()=>{if(!document.hidden)try{const r=await fetch(%q);if(r.ok&&await r.text()!==%q)location.reload()}catch{}},700)</script>`
+
+// Watch [Public]: open pages reload when the file or the app changes; address answers Version. Only while you develop, before the app starts.
+func (m *Module) Watch(address string) { m.watch = address }
+
+// Version [Public]: changes with the file and with every start of the app.
+func (m *Module) Version() string {
+	m.reload()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return fmt.Sprint(started, " ", m.stamp)
+}
+
+// load [Private]: reads the file and shows it.
+func (m *Module) load() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stamp := m.fileStamp()
+	if m.state.Load() != nil && stamp == m.stamp {
+		return nil
+	}
+	m.stamp = stamp
+	layout, err := m.Layout()
+	if err != nil {
+		return err
+	}
+	return m.show(layout)
+}
+
+// reload [Private]: shows a file that was changed by hand, looks at most 4 times a second.
+func (m *Module) reload() {
+	now, last := time.Now().UnixNano(), m.looked.Load()
+	if m.config.File == "" || now-last < int64(time.Second/4) || !m.looked.CompareAndSwap(last, now) {
+		return
+	}
+	if err := m.load(); err != nil {
+		slog.Error("layout-ui: the old layout stays", "error", err)
+	}
+}
+
+// fileStamp [Private]: changes with the file, "" without a file.
+func (m *Module) fileStamp() string {
+	info, err := os.Stat(m.config.File)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(info.ModTime().UnixNano(), " ", info.Size())
+}
 
 // Layout [Public]: reads Config.File; empty without a file.
 func (m *Module) Layout() (Layout, error) {
@@ -190,7 +263,7 @@ func (m *Module) Save(layout Layout) (string, error) {
 	if version(old) != layout.Version {
 		return "", ErrChanged
 	}
-	before := m.shown.Load()
+	before := m.state.Load()
 	if err := m.show(layout); err != nil {
 		return "", err
 	}
@@ -203,9 +276,10 @@ func (m *Module) Save(layout Layout) (string, error) {
 		err = write(m.config.File, out.Bytes())
 	}
 	if err != nil {
-		m.shown.Store(before)
+		m.state.Store(before)
 		return "", err
 	}
+	m.stamp = m.fileStamp()
 	return version(out.Bytes()), nil
 }
 
@@ -261,7 +335,7 @@ func (m *Module) show(layout Layout) error {
 		}
 		ready[path] = shown{html, own}
 	}
-	m.shown.Store(&ready)
+	m.state.Store(&state{ready, layout.ThemeCSS})
 	return nil
 }
 

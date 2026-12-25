@@ -50,7 +50,7 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | `Col`, `Row` | `int` | next free place; the first is `1` |
 | `Width` | `int` | all columns |
 | `Rows` | `int` | `1` |
-| `Height` | `string` | as high as the UI, at most the window; `"full"` = no limit; `"36rem"` = always this |
+| `Height` | `string` | as high as the UI, at most the window; `"full"` = no limit, with `RowHeight` the cards below move down; `"36rem"` = always this |
 | `Title` | `string` | the address; for screen readers |
 | `CSS` | `string` | none; for this card only |
 
@@ -84,6 +84,8 @@ layoutui.Config{CSS: themeui.Dracula.CSS()}   // only this one
 - `layoutui.New(config Config) *Module`
 - `(m *Module) Init() error`
 - `(m *Module) Layout() (Layout, error)`, `(m *Module) Save(layout Layout) (version string, err error)`: for an editor; `ErrChanged` if the file is newer
+- `(m *Module) ThemeCSS() string`: the saved theme, for `themeui.Config{CSS: layout.ThemeCSS}`
+- `(m *Module) Version() string`, `(m *Module) Watch(address string)`: hot reload while you develop, set by `layout-module-app`
 - `(m *Module) Pages() map[string]Page`, `(m *Module) CSS() string`, `CardCSS`: for an editor
 
 ## Endpoints
@@ -95,6 +97,7 @@ layoutui.Config{CSS: themeui.Dracula.CSS()}   // only this one
 
 ## Limits
 
+- `layout.config` changed by hand: shown at the next visit, no restart; with a mistake in it the old layout stays and the log says why.
 - Every card is an iframe of the same app: 2 to 6 cards on a page are fine, not 30.
 - `X-Frame-Options` must be `SAMEORIGIN` (default of `guard-api`), not `DENY`.
 - Links to other pages, sign-in and payment open in the whole window.
