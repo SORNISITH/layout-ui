@@ -4,21 +4,29 @@
 //		"/profile": {Items: []layoutui.Item{{UI: layoutui.Self, Width: 8}, {UI: "/billing", Width: 4}}},
 //	}}).Init() // before the UI modules
 //
+// Saved layout: Config{File: "layout.config"}, made with layout-module-app or by hand
 // Routes: the pages without their own UI, GET /account
 // Custom: Config{Theme: "dark", CSS: ":root{--bg:#fff}"}
 package layoutui
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,38 +45,65 @@ const Self = "self"
 // cardQuery [Private]: marks the address of a UI that is shown as a card.
 const cardQuery = "nz-card"
 
+// CardCSS [Public]: changes a UI that is shown as a card, for an editor.
+const CardCSS = `html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]{--scale:1!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}`
+
 // Item [Public]: one UI on the grid; without Col and Row it takes the next free place.
 type Item struct {
-	UI     string // Self | "/billing" | "/comments?topic=post:hello", an address of this app
-	Col    int    // 1 = first column
-	Row    int    // 1 = first row
-	Width  int    // columns, all (default)
-	Rows   int    // rows, 1 (default)
-	Height string // "" (default): as high as the UI, at most the window | "full": no limit | "36rem"
-	Title  string // for screen readers, the address (default)
-	CSS    string // ".toolbar{display:none}", for this card only
+	UI     string `json:"ui"`               // Self | "/billing" | "/comments?topic=post:hello", an address of this app
+	Col    int    `json:"col,omitempty"`    // 1 = first column
+	Row    int    `json:"row,omitempty"`    // 1 = first row
+	Width  int    `json:"width,omitempty"`  // columns, all (default)
+	Rows   int    `json:"rows,omitempty"`   // rows, 1 (default)
+	Height string `json:"height,omitempty"` // "" (default): as high as the UI, at most the window | "full": no limit | "36rem"
+	Title  string `json:"title,omitempty"`  // for screen readers, the address (default)
+	CSS    string `json:"css,omitempty"`    // ".toolbar{display:none}", for this card only
 }
 
 // Page [Public]: the grid of one page.
 type Page struct {
-	Title    string // title of Self (default)
-	Columns  int    // 12 (default)
-	Gap      string // "12px" (default) or the gap of the theme
-	MaxWidth string // "90rem" (default)
-	Items    []Item // small screens show them in this order
+	Title     string `json:"title,omitempty"`     // title of Self (default)
+	Columns   int    `json:"columns,omitempty"`   // 12 (default)
+	Gap       string `json:"gap,omitempty"`       // "12px" (default) or the gap of the theme
+	MaxWidth  string `json:"maxWidth,omitempty"`  // "90rem" (default)
+	RowHeight string `json:"rowHeight,omitempty"` // "" (default): rows as high as the UIs | "12px": all rows the same, a card scrolls inside
+	Items     []Item `json:"items"`               // small screens show them in this order
 }
+
+// Layout [Public]: the content of Config.File.
+type Layout struct {
+	Theme    map[string]string `json:"theme,omitempty"`    // choices of the editor, not used by the pages
+	ThemeCSS string            `json:"themeCSS,omitempty"` // made from Theme by the editor
+	CSS      string            `json:"css,omitempty"`      // your own, for the page and all cards, after Config.CSS
+	Pages    map[string]Page   `json:"pages"`              // stronger than Config.Pages on the same address
+	Version  string            `json:"version,omitempty"`  // which file was read, not saved
+}
+
+// ErrChanged [Public]: the file is not the one that was read.
+var ErrChanged = errors.New("layout-ui: the file changed since it was opened, reload it first")
 
 // Config [Public]: settings.
 type Config struct {
 	Router gin.IRouter     // required, the main router
 	Pages  map[string]Page // {"/profile": {...}}, address -> grid
+	File   string          // "layout.config", a saved Layout; no file yet is fine
 	Theme  string          // "auto" (default) | "light" | "dark"
 	Lang   string          // "en" (default)
 	CSS    string          // ":root{--nz-round:.6rem}", for the page and all cards
 }
 
 // Module [Public]: places UIs on pages.
-type Module struct{ config Config }
+type Module struct {
+	config Config
+	mu     sync.Mutex
+	shown  atomic.Pointer[map[string]shown]
+}
+
+// shown [Private]: one finished page; own reports if the address has its own UI.
+type shown struct {
+	html []byte
+	own  bool
+}
 
 // New [Public]: creates the module.
 func New(config Config) *Module {
@@ -78,7 +113,7 @@ func New(config Config) *Module {
 	if config.Lang == "" {
 		config.Lang = "en"
 	}
-	return &Module{config}
+	return &Module{config: config}
 }
 
 // card [Private]: one item for the template.
@@ -91,39 +126,147 @@ type card struct {
 // Init [Public]: checks the grids and mounts the pages; call it before Init of the UI modules.
 func (m *Module) Init() error {
 	c := m.config
-	if c.Router == nil || len(c.Pages) == 0 {
-		return errors.New("layout-ui: Router and Pages are required")
+	if c.Router == nil || len(c.Pages) == 0 && c.File == "" {
+		return errors.New("layout-ui: Router, and Pages or File are required")
 	}
 	if c.Theme != "auto" && c.Theme != "light" && c.Theme != "dark" {
 		return fmt.Errorf("layout-ui: unknown Theme %q", c.Theme)
 	}
-	parents, alone := map[string][]byte{}, map[string][]byte{}
-	for path, page := range c.Pages {
-		html, own, err := m.render(path, page)
-		if err != nil {
-			return fmt.Errorf("layout-ui: page %s: %w", path, err)
-		}
-		if own {
-			parents[path] = html
-		} else {
-			alone[path] = html
-		}
+	layout, err := m.Layout()
+	if err != nil {
+		return err
+	}
+	if err := m.show(layout); err != nil {
+		return err
 	}
 	c.Router.Use(func(g *gin.Context) {
-		html, ok := parents[g.Request.URL.Path]
-		if ok && g.Request.Method == http.MethodGet && !g.Request.URL.Query().Has(cardQuery) {
-			send(g, html)
+		page, ok := (*m.shown.Load())[g.Request.URL.Path]
+		if ok && g.Request.Method == http.MethodGet && !(page.own && g.Request.URL.Query().Has(cardQuery)) {
+			send(g, page.html)
 			g.Abort()
 		}
 	})
-	for path, html := range alone {
-		c.Router.GET(path, func(g *gin.Context) { send(g, html) })
+	for path := range c.Pages {
+		if !(*m.shown.Load())[path].own {
+			c.Router.GET(path, func(g *gin.Context) { g.Status(http.StatusNotFound) }) // answered above
+		}
 	}
 	return nil
 }
 
+// Pages [Public]: returns the pages of Config, for an editor.
+func (m *Module) Pages() map[string]Page { return maps.Clone(m.config.Pages) }
+
+// CSS [Public]: returns Config.CSS, for an editor.
+func (m *Module) CSS() string { return m.config.CSS }
+
+// Layout [Public]: reads Config.File; empty without a file.
+func (m *Module) Layout() (Layout, error) {
+	var layout Layout
+	content, err := m.read()
+	if err != nil || content == nil {
+		return layout, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&layout); err != nil {
+		return layout, fmt.Errorf("layout-ui: %s: %w", m.config.File, err)
+	}
+	layout.Version = version(content)
+	return layout, nil
+}
+
+// Save [Public]: checks the layout, writes Config.File and shows it at once; the new version is returned.
+func (m *Module) Save(layout Layout) (string, error) {
+	if m.config.File == "" {
+		return "", errors.New("layout-ui: File is required to save")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, err := m.read()
+	if err != nil {
+		return "", err
+	}
+	if version(old) != layout.Version {
+		return "", ErrChanged
+	}
+	before := m.shown.Load()
+	if err := m.show(layout); err != nil {
+		return "", err
+	}
+	layout.Version = ""
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err = encoder.Encode(layout); err == nil {
+		err = write(m.config.File, out.Bytes())
+	}
+	if err != nil {
+		m.shown.Store(before)
+		return "", err
+	}
+	return version(out.Bytes()), nil
+}
+
+// read [Private]: returns the content of the file, nil without a file.
+func (m *Module) read() ([]byte, error) {
+	if m.config.File == "" {
+		return nil, nil
+	}
+	content, err := os.ReadFile(m.config.File)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return content, err
+}
+
+// version [Private]: a short name for this content, "" without a file.
+func version(content []byte) string {
+	if content == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.8x", sha256.Sum256(content))
+}
+
+// write [Private]: replaces a file in one step, a crash leaves the old one.
+func write(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".layout-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, err = file.Write(content)
+	if err = errors.Join(err, file.Chmod(0o644), file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+// show [Private]: checks all pages and shows them.
+func (m *Module) show(layout Layout) error {
+	if strings.Contains(layout.ThemeCSS+layout.CSS, "<") {
+		return errors.New("layout-ui: css cannot have <")
+	}
+	pages := maps.Clone(m.config.Pages)
+	if pages == nil {
+		pages = map[string]Page{}
+	}
+	maps.Copy(pages, layout.Pages)
+	ready := make(map[string]shown, len(pages))
+	for path, page := range pages {
+		html, own, err := m.render(path, page, pages, m.config.CSS+layout.ThemeCSS+layout.CSS)
+		if err != nil {
+			return fmt.Errorf("layout-ui: page %s: %w", path, err)
+		}
+		ready[path] = shown{html, own}
+	}
+	m.shown.Store(&ready)
+	return nil
+}
+
 // render [Private]: checks one page and returns its HTML; own reports if it has its own UI.
-func (m *Module) render(path string, page Page) (html []byte, own bool, err error) {
+func (m *Module) render(path string, page Page, pages map[string]Page, css string) (html []byte, own bool, err error) {
 	or := func(value *string, fallback string) {
 		if *value == "" {
 			*value = fallback
@@ -134,6 +277,13 @@ func (m *Module) render(path string, page Page) (html []byte, own bool, err erro
 	}
 	or(&page.Gap, "var(--nz-gap,12px)")
 	or(&page.MaxWidth, "90rem")
+	if page.RowHeight != "" && !length.MatchString(page.RowHeight) {
+		return nil, false, errors.New("RowHeight is like 12px")
+	}
+	mostRows := 100
+	if page.RowHeight != "" {
+		mostRows = 5000
+	}
 	if page.Columns == 0 {
 		page.Columns = 12
 	}
@@ -152,7 +302,7 @@ func (m *Module) render(path string, page Page) (html []byte, own bool, err erro
 		if item.Rows == 0 {
 			item.Rows = 1
 		}
-		if item.Col < 0 || item.Row < 0 || item.Rows < 1 || item.Rows > 50 || item.Row > 100 || item.Width < 1 || max(item.Col, 1)-1+item.Width > page.Columns {
+		if item.Col < 0 || item.Row < 0 || item.Rows < 1 || item.Rows > mostRows || item.Row > mostRows || item.Width < 1 || max(item.Col, 1)-1+item.Width > page.Columns {
 			return nil, false, fmt.Errorf("item %d (%s) does not fit in %d columns", i+1, item.UI, page.Columns)
 		}
 		if item.Height != "" && item.Height != "full" && !length.MatchString(item.Height) {
@@ -165,7 +315,7 @@ func (m *Module) render(path string, page Page) (html []byte, own bool, err erro
 				return nil, false, errors.New("Self is there two times")
 			}
 			own, cards[i].Own = true, true
-		} else if err := m.checkUI(path, item.UI); err != nil {
+		} else if err := checkUI(path, item.UI, pages); err != nil {
 			return nil, false, fmt.Errorf("item %d: %w", i+1, err)
 		}
 		place := func(at, size int) string {
@@ -193,19 +343,23 @@ func (m *Module) render(path string, page Page) (html []byte, own bool, err erro
 			tracks[row-1] = "1fr"
 		}
 	}
+	grid := fmt.Sprintf("--columns:%d;--rows:%s;--gap:%s;--max:%s", page.Columns, strings.Join(tracks, " "), page.Gap, page.MaxWidth)
+	if page.RowHeight != "" {
+		grid = fmt.Sprintf("--columns:%d;--rows:none;--row-height:%s;--gap:%s;--max:%s", page.Columns, page.RowHeight, page.Gap, page.MaxWidth)
+	}
 	var out bytes.Buffer
-	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(m.config.CSS), "Query": cardQuery,
-		"Grid": template.CSS(fmt.Sprintf("--columns:%d;--rows:%s;--gap:%s;--max:%s", page.Columns, strings.Join(tracks, " "), page.Gap, page.MaxWidth))})
+	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(css), "AllCSS": css, "CardCSS": CardCSS, "Query": cardQuery,
+		"Grid": template.CSS(grid)})
 	return out.Bytes(), own, err
 }
 
 // checkUI [Private]: allows only addresses of this app, and no page inside itself.
-func (m *Module) checkUI(path, ui string) error {
+func checkUI(path, ui string, pages map[string]Page) error {
 	link, err := url.Parse(ui)
 	if err != nil || link.Scheme != "" || link.Host != "" || !strings.HasPrefix(ui, "/") || strings.HasPrefix(ui, "//") || strings.Contains(ui, `\`) {
 		return fmt.Errorf("UI is Self or an address of this app like /billing, not %q", ui)
 	}
-	other, isPage := m.config.Pages[link.Path]
+	other, isPage := pages[link.Path]
 	for _, item := range other.Items {
 		if item.UI == Self {
 			isPage = false

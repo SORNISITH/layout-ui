@@ -2,6 +2,8 @@ package layoutui
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,5 +65,74 @@ func TestWrong(t *testing.T) {
 	}
 	if New(Config{}).Init() == nil {
 		t.Error("accepted no router")
+	}
+}
+
+func TestFile(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	file := filepath.Join(t.TempDir(), "layout.config")
+	start := func() (*Module, func(path string) (int, string), error) {
+		r := gin.New()
+		m := New(Config{Router: r, File: file, Pages: map[string]Page{"/code": {Title: "Code", Items: []Item{{UI: "/a"}}}}})
+		err := m.Init()
+		r.GET("/a", func(c *gin.Context) { c.String(200, "ui a") })
+		return m, func(path string) (int, string) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			return w.Code, w.Body.String()
+		}, err
+	}
+	m, get, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := get("/home"); code != 404 {
+		t.Error("/home = ", code)
+	}
+	layout := Layout{CSS: ":root{--nz-gap:3px}", Theme: map[string]string{"name": "nord"}, Pages: map[string]Page{
+		"/home": {RowHeight: "12px", Items: []Item{{UI: "/b?x=1&y=2", Col: 1, Row: 300, Width: 6, Rows: 200}}},
+		"/a":    {Items: []Item{{UI: Self, Width: 8}, {UI: "/b", Width: 4}}},
+		"/code": {Title: "File", Items: []Item{{UI: "/b"}}},
+	}}
+	first, err := m.Save(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(get func(string) (int, string)) {
+		t.Helper()
+		for path, want := range map[string]string{"/home": `class="even" style="--columns:12;--rows:none;--row-height:12px;`, "/a": "data-own", "/a?nz-card=1": "ui a", "/code": "<title>File"} {
+			if code, page := get(path); code != 200 || !strings.Contains(page, want) {
+				t.Errorf("%s = %d %s", path, code, page)
+			}
+		}
+	}
+	check(get)
+	if _, err := m.Save(layout); err != ErrChanged {
+		t.Error("an old layout replaced a new one: ", err)
+	}
+	again, get2, err := start() // like after a restart
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(get2)
+	read, err := again.Layout()
+	if err != nil || read.Version != first || read.Theme["name"] != "nord" {
+		t.Error(read, err)
+	}
+	for _, wrong := range []Layout{{CSS: "</style>"}, {Pages: map[string]Page{"/x": {}}}, {Pages: map[string]Page{"/x": {RowHeight: "1px;}", Items: []Item{{UI: "/a"}}}}}} {
+		wrong.Version = first
+		if _, err := m.Save(wrong); err == nil {
+			t.Error("saved: ", wrong)
+		}
+	}
+	check(get)
+	if content, _ := os.ReadFile(file); version(content) != first || strings.Contains(string(content), "version") {
+		t.Error("the file changed: ", string(content))
+	}
+	if err := os.WriteFile(file, []byte(`{"pagez":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := start(); err == nil {
+		t.Error("accepted a wrong file")
 	}
 }

@@ -25,7 +25,8 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | Field | Type | Default |
 | --- | --- | --- |
 | `Router` | `gin.IRouter` | required, the main router |
-| `Pages` | `map[string]Page` | required, address -> grid |
+| `Pages` | `map[string]Page` | address -> grid; `Pages` or `File` is required |
+| `File` | `string` | none; `"layout.config"`: pages and theme saved by [layout-module-app](https://github.com/SORNISITH/layout-module-app), stronger than `Pages` |
 | `Theme` | `string` | `"auto"`, `"light"`, `"dark"`; of the page, not of the cards |
 | `Lang` | `string` | `"en"` |
 | `CSS` | `string` | none; `:root{--bg:#fff}`, see Theme |
@@ -39,6 +40,7 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | `Columns` | `int` | `12`, at most `24` |
 | `Gap` | `string` | `"12px"`, or `--nz-gap` of the theme |
 | `MaxWidth` | `string` | `"90rem"` |
+| `RowHeight` | `string` | rows as high as the UIs; `"12px"`: all rows the same, `Rows` sets the height of a card |
 
 ### Item
 
@@ -53,6 +55,10 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | `CSS` | `string` | none; for this card only |
 
 ## Custom
+
+```go
+layoutui.Config{Router: router, File: "layout.config"} // drag and drop it on /layout-dev
+```
 
 ```go
 layoutui.Item{UI: "/billing", Width: 4, CSS: ".toolbar{display:none}"} // without the title
@@ -77,6 +83,8 @@ layoutui.Config{CSS: themeui.Dracula.CSS()}   // only this one
 
 - `layoutui.New(config Config) *Module`
 - `(m *Module) Init() error`
+- `(m *Module) Layout() (Layout, error)`, `(m *Module) Save(layout Layout) (version string, err error)`: for an editor; `ErrChanged` if the file is newer
+- `(m *Module) Pages() map[string]Page`, `(m *Module) CSS() string`, `CardCSS`: for an editor
 
 ## Endpoints
 
