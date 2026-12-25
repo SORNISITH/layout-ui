@@ -1,0 +1,94 @@
+# layout-ui: Many UIs on one page for Go
+
+Places the pages of your UI modules as cards on one grid. A page can be the parent: it keeps its own UI, sets where it goes, and puts other UIs beside it. Every UI still works alone on its own address.
+
+![layout-ui](screenshot.png)
+
+## Configuration
+
+```go
+// before Init of the UI modules
+err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.Page{
+	// parent: /profile keeps its own UI, with two children
+	"/profile": {Items: []layoutui.Item{
+		{UI: layoutui.Self, Col: 1, Row: 1, Width: 8, Rows: 2},
+		{UI: "/billing", Col: 9, Row: 1, Width: 4},
+		{UI: "/comments?topic=demo", Col: 9, Row: 2, Width: 4},
+	}},
+	// new page without its own UI
+	"/account": {Title: "My account", Items: []layoutui.Item{{UI: "/billing", Width: 6}, {UI: "/files", Width: 6}}},
+}}).Init()
+```
+
+### Config
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `Router` | `gin.IRouter` | required, the main router |
+| `Pages` | `map[string]Page` | required, address -> grid |
+| `Theme` | `string` | `"auto"`, `"light"`, `"dark"`; of the page, not of the cards |
+| `Lang` | `string` | `"en"` |
+| `CSS` | `string` | none; `:root{--bg:#fff}`, see Theme |
+
+### Page
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `Items` | `[]Item` | required; small screens show them in this order |
+| `Title` | `string` | title of `Self` |
+| `Columns` | `int` | `12`, at most `24` |
+| `Gap` | `string` | `"12px"`, or `--nz-gap` of the theme |
+| `MaxWidth` | `string` | `"90rem"` |
+
+### Item
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `UI` | `string` | required; `layoutui.Self` or an address of this app |
+| `Col`, `Row` | `int` | next free place; the first is `1` |
+| `Width` | `int` | all columns |
+| `Rows` | `int` | `1` |
+| `Height` | `string` | as high as the UI, at most the window; `"full"` = no limit; `"36rem"` = always this |
+| `Title` | `string` | the address; for screen readers |
+| `CSS` | `string` | none; for this card only |
+
+## Custom
+
+```go
+layoutui.Item{UI: "/billing", Width: 4, CSS: ".toolbar{display:none}"} // without the title
+layoutui.Item{UI: "/ride", Height: "44rem"}                           // map, editor, PDF: give a height
+```
+
+```css
+/* in your own UI: only when it is a card */
+[data-card] header { display: none }
+```
+
+## Theme
+
+Colors, font, gap, corners, borders and shadows come from [theme-ui](https://github.com/SORNISITH/theme-ui). Without it: the default look, light or dark.
+
+```go
+themeui.New(themeui.Config{Router: router, Theme: themeui.Nord}).Init() // all UI modules
+layoutui.Config{CSS: themeui.Dracula.CSS()}   // only this one
+```
+
+## API
+
+- `layoutui.New(config Config) *Module`
+- `(m *Module) Init() error`
+
+## Endpoints
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| `GET` | pages with `Self` | grid; the UI itself is on `?nz-card=1` |
+| `GET` | pages without `Self` | grid |
+
+## Limits
+
+- Every card is an iframe of the same app: 2 to 6 cards on a page are fine, not 30.
+- `X-Frame-Options` must be `SAMEORIGIN` (default of `guard-api`), not `DENY`.
+- Links to other pages, sign-in and payment open in the whole window.
+- A grid cannot be a card in another grid.
+- Not a lock: each UI checks its own user.

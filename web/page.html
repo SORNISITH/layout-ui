@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="{{.Config.Lang}}" data-theme="{{.Config.Theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Page.Title}}</title>
+<style>
+:root{color-scheme:var(--nz-scheme,light dark);--bg:var(--nz-bg,light-dark(#f2f2f2,#14171b))}[data-theme=light]{color-scheme:light}[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}html{background:var(--bg);scrollbar-gutter:stable}body{margin:0}
+main{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-template-rows:var(--rows);gap:var(--gap);align-items:start;max-width:var(--max);margin:auto;padding:var(--gap)}
+iframe{display:block;grid-column:var(--col);grid-row:var(--row);width:100%;height:var(--height,24rem);border:0;background:none;opacity:0;transition:opacity .15s}iframe.ready{opacity:1}iframe[data-height=""]{max-height:calc(100dvh - 2*var(--gap))}
+@media(max-width:60rem){main{display:flex;flex-direction:column;align-items:stretch;padding:var(--gap)}}
+@media(prefers-reduced-motion:reduce){iframe{transition:none}}
+{{.CSS}}
+</style>
+</head>
+<body>
+<main style="{{.Grid}}">
+{{range .Cards}}<iframe title="{{.Title}}" data-ui="{{if not .Own}}{{.Src}}{{end}}" data-height="{{.Height}}" data-css="{{.CSS}}" style="{{.Style}}"{{if .Own}} data-own{{end}}></iframe>
+{{end}}</main>
+<script type="module">
+const mark = {{.Query}}, title = {{.Page.Title}}, theme = {{.Config.CSS}};
+const asCard = url => { url = new URL(url); url.searchParams.set(mark, '1'); return url.href; };
+const css = 'html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]{--scale:1!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}';
+
+for (const frame of document.querySelectorAll('iframe')) {
+  const start = new URL(frame.dataset.ui || location.href, location.origin);
+  // go: only the UI itself stays in its card, every other address opens in the whole window.
+  const go = url => url.origin === location.origin && url.pathname === start.pathname ? frame.src = asCard(url) : location.assign(url);
+  let sizes;
+  frame.onload = () => {
+    let win, doc;
+    try { win = frame.contentWindow; doc = win.document; } catch { return; }
+    if (!doc || win.location.origin !== location.origin) return;
+    if (win.location.pathname !== start.pathname) return go(new URL(win.location.href));
+    doc.documentElement.dataset.card = '';
+    // the theme goes first, so the config of a module is stronger
+    if (theme) doc.head.prepend(Object.assign(doc.createElement('style'), { textContent: theme }));
+    doc.head.append(Object.assign(doc.createElement('style'), { textContent: css + frame.dataset.css }));
+    const leaves = url => /^https?:$/.test(url.protocol) && !url.searchParams.has(mark);
+    if (win.navigation) win.navigation.addEventListener('navigate', event => {
+      const url = new URL(event.destination.url);
+      if (event.destination.sameDocument || !event.cancelable || event.formData || event.downloadRequest != null || !leaves(url)) return;
+      event.preventDefault(); go(url);
+    });
+    else doc.addEventListener('click', event => {
+      const a = event.composedPath().find(e => e.href), url = a && new URL(a.href);
+      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || !a || a.target || a.hasAttribute('download') || a.getAttribute('href').startsWith('#') || !leaves(url)) return;
+      event.preventDefault(); go(url);
+    });
+    if (!frame.style.getPropertyValue('--height')) {
+      const fit = () => { frame.style.height = doc.documentElement.offsetHeight + 'px'; };
+      sizes?.disconnect(); sizes = new ResizeObserver(fit); sizes.observe(doc.documentElement); fit();
+    }
+    if ('own' in frame.dataset) {
+      if (!title) document.title = doc.title;
+      // The address of the window follows the UI: /shop#/p/12
+      win.addEventListener('hashchange', () => history.replaceState(null, '', location.pathname + location.search + win.location.hash));
+    }
+    frame.classList.add('ready');
+  };
+  frame.src = asCard(start);
+}
+</script>
+</body>
+</html>
