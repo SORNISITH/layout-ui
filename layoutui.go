@@ -48,7 +48,7 @@ const Self = "self"
 const cardQuery = "nz-card"
 
 // CardCSS [Public]: changes a UI that is shown as a card, for an editor.
-const CardCSS = `html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]{--scale:1!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}`
+const CardCSS = `html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]:not([data-own]){--scale:1!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}`
 
 // Item [Public]: one UI on the grid; without Col and Row it takes the next free place.
 type Item struct {
@@ -130,7 +130,7 @@ func New(config Config) *Module {
 // card [Private]: one item for the template.
 type card struct {
 	Src, Title, Height, CSS string
-	Own                     bool
+	Own, Wide               bool
 	Style                   template.CSS
 }
 
@@ -388,7 +388,7 @@ func (m *Module) render(path string, page Page, pages map[string]Page, css strin
 			if own {
 				return nil, false, errors.New("Self is there two times")
 			}
-			own, cards[i].Own = true, true
+			own, cards[i].Own, cards[i].Wide = true, true, item.Width == page.Columns
 		} else if err := checkUI(path, item.UI, pages); err != nil {
 			return nil, false, fmt.Errorf("item %d: %w", i+1, err)
 		}

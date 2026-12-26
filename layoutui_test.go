@@ -160,3 +160,13 @@ func TestFile(t *testing.T) {
 		t.Error("accepted a wrong file")
 	}
 }
+
+func TestWholePage(t *testing.T) {
+	m := New(Config{})
+	for width, wide := range map[int]bool{0: true, 12: true, 8: false} {
+		html, own, err := m.render("/", Page{Items: []Item{{UI: Self, Width: width}}}, nil, "")
+		if err != nil || !own || strings.Contains(string(html), `class="wide" data-own`) != wide {
+			t.Error(width, own, err)
+		}
+	}
+}

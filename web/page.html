@@ -8,7 +8,7 @@
 :root{color-scheme:var(--nz-scheme,light dark);--bg:var(--nz-bg,light-dark(#f2f2f2,#14171b))}[data-theme=light]{color-scheme:light}[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}html{background:var(--bg);scrollbar-gutter:stable}body{margin:0}
 main{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-template-rows:var(--rows);grid-auto-rows:var(--row-height,auto);gap:var(--gap);align-items:start;max-width:var(--max);margin:auto;padding:var(--gap)}
-iframe{display:block;grid-column:var(--col);grid-row:var(--row);width:100%;height:var(--height,var(--fit,24rem));border:0;background:none;opacity:0;transition:opacity .15s}iframe.ready{opacity:1}iframe[data-height=""]{max-height:calc(100dvh - 2*var(--gap))}
+iframe{display:block;grid-column:var(--col);grid-row:var(--row);width:100%;height:var(--height,var(--fit,24rem));border:0;background:none;opacity:0;transition:opacity .15s}iframe.ready{opacity:1}iframe.wide{width:calc(100% + 2*var(--gap));margin:0 calc(-1*var(--gap))}iframe.wide:first-child{margin-top:calc(-1*var(--gap))}iframe[data-height=""]{max-height:calc(100dvh - 2*var(--gap))}
 main.even iframe{height:100%;max-height:none}
 @media(max-width:60rem){main.even iframe{height:var(--height,var(--fit,24rem))}main.even iframe[data-height=""]{max-height:calc(100dvh - 2*var(--gap))}main{display:flex;flex-direction:column;align-items:stretch;padding:var(--gap)}}
 @media(prefers-reduced-motion:reduce){iframe{transition:none}}
@@ -17,7 +17,7 @@ main.even iframe{height:100%;max-height:none}
 </head>
 <body>
 <main{{if .Page.RowHeight}} class="even"{{end}} style="{{.Grid}}">
-{{range .Cards}}<iframe title="{{.Title}}" data-ui="{{if not .Own}}{{.Src}}{{end}}" data-height="{{.Height}}" data-css="{{.CSS}}" style="{{.Style}}"{{if .Own}} data-own{{end}}></iframe>
+{{range .Cards}}<iframe title="{{.Title}}" data-ui="{{if not .Own}}{{.Src}}{{end}}" data-height="{{.Height}}" data-css="{{.CSS}}" style="{{.Style}}"{{if .Wide}} class="wide"{{end}}{{if .Own}} data-own{{end}}></iframe>
 {{end}}</main>
 <script type="module">
 const mark = {{.Query}}, title = {{.Page.Title}}, theme = {{.AllCSS}};
@@ -61,6 +61,7 @@ for (const frame of document.querySelectorAll('iframe')) {
     if (!doc || win.location.origin !== location.origin) return;
     if (win.location.pathname !== start.pathname) return go(new URL(win.location.href));
     doc.documentElement.dataset.card = '';
+    if ('own' in frame.dataset) doc.documentElement.dataset.own = ''; // keeps its own size of letters
     // the theme goes after the theme of the app and before the module, so the config of a module is stronger
     if (theme) {
       const style = Object.assign(doc.createElement('style'), { textContent: theme }), app = doc.getElementById('nz-theme');
