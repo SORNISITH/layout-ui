@@ -1,6 +1,7 @@
 package layoutui
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -167,6 +168,112 @@ func TestWholePage(t *testing.T) {
 		html, own, err := m.render("/", Page{Items: []Item{{UI: Self, Width: width}}}, nil, "")
 		if err != nil || !own || strings.Contains(string(html), `class="wide" data-own`) != wide {
 			t.Error(width, own, err)
+		}
+	}
+}
+
+func TestCardHidesTheBar(t *testing.T) {
+	if !strings.Contains(CardCSS, "::part(navigation)") {
+		t.Error("a card shows the bar of its page, it is in a shadow root")
+	}
+}
+
+func TestParts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	m := New(Config{Router: r, Parts: map[string][]Part{
+		AllPages:   {{Part: "navigation", Side: "left", Width: 2}, {Part: Content}, {Part: "footer", Hide: true}, {Part: "nav-cart", In: "navigation"}, {Part: "nav-logo", In: "navigation", Push: true}},
+		"/p/:slug": {{Part: "reviews", In: Content, Width: 6}, {Part: "product", In: Content, Width: 6}, {UI: "/auctions?a=1&b", In: Content, Title: "<b>"}},
+	}})
+	if err := m.Init(); err != nil {
+		t.Fatal(err)
+	}
+	const html = `<html><head></head><body><header part="navigation"></header><main><i>1</i></main></body></html>`
+	page := func(c *gin.Context) {
+		c.Header("Content-Length", strconv.Itoa(len(html)))
+		c.Data(200, "text/html; charset=utf-8", []byte(html))
+	}
+	r.GET("/", page)
+	r.GET("/p/:slug", page)
+	r.GET("/data", func(c *gin.Context) { c.JSON(200, gin.H{"html": "</head>"}) })
+	r.GET("/stream", func(c *gin.Context) {
+		c.Header("Content-Type", "text/html")
+		c.Status(201)
+		c.Writer.WriteHeaderNow()
+		for _, half := range []string{"<head></he", "ad>"} {
+			_, _ = c.Writer.WriteString(half)
+			c.Writer.Flush()
+		}
+	})
+	r.GET("/empty", func(c *gin.Context) { c.Status(204) })
+	get := func(path string, code int) string {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if length := w.Header().Get("Content-Length"); w.Code != code || length != "" && length != strconv.Itoa(w.Body.Len()) {
+			t.Error(path, w.Code, length, w.Body.Len())
+		}
+		return w.Body.String()
+	}
+	home, product := get("/", 200), get("/p/shoe", 200)
+	for _, want := range []string{`<style id="nz-parts">`, "grid-column:1/3;grid-row:1/span 50", "[part~=footer],::part(footer){display:none!important}", "[part~=nav-logo],::part(nav-logo){order:2;margin-inline-start:auto}", "::part(navigation-group){display:contents}"} {
+		if !strings.Contains(home, want) || !strings.Contains(product, want) {
+			t.Error("missing ", want)
+		}
+	}
+	if strings.Contains(home, "iframe") || strings.Contains(home, "reviews") {
+		t.Error("the parts of another page: ", home)
+	}
+	for _, want := range []string{"[part~=product],::part(product){order:2}", "grid-column:span 6", `<iframe title="&lt;b&gt;" data-ui="/auctions?a=1&amp;b"`, `"></iframe></main>`, "new ResizeObserver"} {
+		if !strings.Contains(product, want) {
+			t.Error("missing ", want)
+		}
+	}
+	if !strings.Contains(get("/stream", 201), `</style></head>`) {
+		t.Error("a page in two halves has no parts")
+	}
+	if get("/p/shoe?nz-card=1", 200) != html || get("/data", 200) != `{"html":"\u003c/head\u003e"}` || get("/empty", 204) != "" {
+		t.Error("an answer without parts changed")
+	}
+	for name, parts := range map[string][]Part{
+		"css": {{Part: "a}b"}}, "twice": {{Part: "a"}, {Part: "a"}}, "both": {{Part: "a", UI: "/b"}}, "none": {{}}, "wide": {{Part: "a", Width: 13}}, "side": {{Part: "a", Side: "top"}},
+		"two left": {{Part: "a", Side: "left"}, {Part: "b", Side: "left"}}, "no space": {{Part: "a", Side: "left", Width: 6}, {Part: "b", Side: "right", Width: 6}}, "other site": {{UI: "//evil.example.com", In: Content}}, "card in bar": {{UI: "/b", In: "navigation"}}, "area": {{Part: "a", In: "x y"}},
+		"height": {{UI: "/b", In: Content, Height: "1px;}"}}, "side in bar": {{Part: "a", In: "navigation", Side: "left"}},
+	} {
+		if _, _, err := m.Preview("/", map[string][]Part{"/": parts}); err == nil {
+			t.Error("accepted: ", name)
+		}
+	}
+	if _, _, err := m.Preview("/", map[string][]Part{"home": nil}); err == nil {
+		t.Error("accepted an address without /")
+	}
+	r.GET("/panic", func(*gin.Context) { panic("x") })
+	func() {
+		defer func() { _ = recover() }()
+		get("/panic", 200)
+	}()
+}
+
+func TestPartsSavedCopy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	if err := New(Config{Router: r, Parts: map[string][]Part{AllPages: {{Part: "footer", Hide: true}}}}).Init(); err != nil {
+		t.Fatal(err)
+	}
+	r.GET("/", func(c *gin.Context) {
+		if c.GetHeader("If-None-Match") != "" {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.Data(200, "text/html", []byte("<head></head>"))
+	})
+	for accept, want := range map[string]int{"text/html,*/*": 200, "image/png": 304} {
+		q := httptest.NewRequest("GET", "/", nil)
+		q.Header.Set("Accept", accept)
+		q.Header.Set("If-None-Match", `"old"`)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, q)
+		if w.Code != want {
+			t.Errorf("%s: %d, want %d", accept, w.Code, want)
 		}
 	}
 }

@@ -6,6 +6,7 @@
 //
 // Saved layout: Config{File: "layout.config"}, made with layout-module-app or by hand
 // Routes: the pages without their own UI, GET /account
+// Components: Config{Parts: map[string][]layoutui.Part{"*": {{Part: "navigation", Side: "left", Width: 2}, {Part: "content"}}}}
 // Custom: Config{Theme: "dark", CSS: ":root{--bg:#fff}"}
 package layoutui
 
@@ -48,7 +49,7 @@ const Self = "self"
 const cardQuery = "nz-card"
 
 // CardCSS [Public]: changes a UI that is shown as a card, for an editor.
-const CardCSS = `html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]:not([data-own]){--scale:1!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}`
+const CardCSS = `html[data-card],html[data-card] body{background:transparent!important;min-height:0!important;scrollbar-gutter:auto!important}html[data-card] .page{max-width:none;margin:0;padding:1px}html[data-card]:not([data-own]){--scale:1!important}html[data-card]:not([data-own]) :is([part~=navigation],[part~=footer]),html[data-card]:not([data-own]) ::part(navigation){display:none!important}html[data-card] :is(main,.page)>:nth-last-child(1 of :not([hidden],script,dialog)){margin-bottom:0}`
 
 // Item [Public]: one UI on the grid; without Col and Row it takes the next free place.
 type Item struct {
@@ -77,6 +78,7 @@ type Layout struct {
 	Theme    map[string]string `json:"theme,omitempty"`    // choices of the editor, not used by the pages
 	ThemeCSS string            `json:"themeCSS,omitempty"` // made from Theme by the editor
 	CSS      string            `json:"css,omitempty"`      // your own, for the page and all cards, after Config.CSS
+	Parts    map[string][]Part `json:"parts,omitempty"`    // order of the components, address or "*" -> parts
 	Pages    map[string]Page   `json:"pages"`              // stronger than Config.Pages on the same address
 	Version  string            `json:"version,omitempty"`  // which file was read, not saved
 }
@@ -86,12 +88,13 @@ var ErrChanged = errors.New("layout-ui: the file changed since it was opened, re
 
 // Config [Public]: settings.
 type Config struct {
-	Router gin.IRouter     // required, the main router
-	Pages  map[string]Page // {"/profile": {...}}, address -> grid
-	File   string          // "layout.config", a saved Layout; no file yet is fine
-	Theme  string          // "auto" (default) | "light" | "dark"
-	Lang   string          // "en" (default)
-	CSS    string          // ":root{--nz-round:.6rem}", for the page and all cards
+	Router gin.IRouter       // required, the main router
+	Pages  map[string]Page   // {"/profile": {...}}, address -> grid
+	Parts  map[string][]Part // {"*": {{Part: "navigation", Side: "left", Width: 2}, {Part: "content"}}}
+	File   string            // "layout.config", a saved Layout; no file yet is fine
+	Theme  string            // "auto" (default) | "light" | "dark"
+	Lang   string            // "en" (default)
+	CSS    string            // ":root{--nz-round:.6rem}", for the page and all cards
 }
 
 // Module [Public]: places UIs on pages.
@@ -107,6 +110,7 @@ type Module struct {
 // state [Private]: everything that is shown now.
 type state struct {
 	pages    map[string]shown
+	parts    map[string]placed
 	themeCSS string
 }
 
@@ -137,8 +141,8 @@ type card struct {
 // Init [Public]: checks the grids and mounts the pages; call it before Init of the UI modules.
 func (m *Module) Init() error {
 	c := m.config
-	if c.Router == nil || len(c.Pages) == 0 && c.File == "" {
-		return errors.New("layout-ui: Router, and Pages or File are required")
+	if c.Router == nil || len(c.Pages) == 0 && len(c.Parts) == 0 && c.File == "" {
+		return errors.New("layout-ui: Router, and Pages, Parts or File are required")
 	}
 	if c.Theme != "auto" && c.Theme != "light" && c.Theme != "dark" {
 		return fmt.Errorf("layout-ui: unknown Theme %q", c.Theme)
@@ -148,7 +152,8 @@ func (m *Module) Init() error {
 	}
 	c.Router.Use(func(g *gin.Context) {
 		m.reload()
-		page, ok := m.state.Load().pages[g.Request.URL.Path]
+		now := m.state.Load()
+		page, ok := now.pages[g.Request.URL.Path]
 		if ok && g.Request.Method == http.MethodGet && !(page.own && g.Request.URL.Query().Has(cardQuery)) {
 			html := page.html
 			if m.watch != "" {
@@ -156,6 +161,10 @@ func (m *Module) Init() error {
 			}
 			send(g, html)
 			g.Abort()
+			return
+		}
+		if one, ok := now.partsOf(g); ok && g.Request.Method == http.MethodGet && !g.Request.URL.Query().Has(cardQuery) {
+			m.serveParts(g, one)
 		}
 	})
 	for path := range c.Pages {
@@ -335,7 +344,11 @@ func (m *Module) show(layout Layout) error {
 		}
 		ready[path] = shown{html, own}
 	}
-	m.state.Store(&state{ready, layout.ThemeCSS})
+	parts, err := m.place(layout.Parts, pages)
+	if err != nil {
+		return err
+	}
+	m.state.Store(&state{ready, parts, layout.ThemeCSS})
 	return nil
 }
 
@@ -422,7 +435,7 @@ func (m *Module) render(path string, page Page, pages map[string]Page, css strin
 		grid = fmt.Sprintf("--columns:%d;--rows:none;--row-height:%s;--gap:%s;--max:%s", page.Columns, page.RowHeight, page.Gap, page.MaxWidth)
 	}
 	var out bytes.Buffer
-	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(css), "AllCSS": css, "CardCSS": CardCSS, "Query": cardQuery,
+	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(css), "AllCSS": css, "JS": template.JS(cardsJS), "CardCSS": CardCSS, "Query": cardQuery,
 		"Grid": template.CSS(grid)})
 	return out.Bytes(), own, err
 }
