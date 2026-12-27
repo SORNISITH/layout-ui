@@ -1,3 +1,4 @@
+const { mark, title, theme, css } = JSON.parse(document.getElementById('nz-cards').textContent);
 const asCard = url => { url = new URL(url); url.searchParams.set(mark, '1'); return url.href; };
 
 // grow: on an even grid a card with the height "full" takes more rows, and only the cards under it move down.

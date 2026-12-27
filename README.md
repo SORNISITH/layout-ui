@@ -142,6 +142,7 @@ layoutui.Config{CSS: themeui.Dracula.CSS()}   // only this one
 | --- | --- | --- |
 | `GET` | pages with `Self` | grid; the UI itself is on `?nz-card=1` |
 | `GET` | pages without `Self` | grid |
+| `GET` | `/layout-ui/cards.js` `/layout-ui/watch.js` | scripts |
 
 ## Limits
 

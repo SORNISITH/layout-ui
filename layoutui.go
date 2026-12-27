@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"log/slog"
 	"maps"
@@ -155,11 +156,11 @@ func (m *Module) Init() error {
 		now := m.state.Load()
 		page, ok := now.pages[g.Request.URL.Path]
 		if ok && g.Request.Method == http.MethodGet && !(page.own && g.Request.URL.Query().Has(cardQuery)) {
-			html := page.html
+			page := page.html
 			if m.watch != "" {
-				html = fmt.Appendf(slices.Clip(html), hotReload, m.watch, m.Version())
+				page = append(slices.Clip(page), m.hotReload()...)
 			}
-			send(g, html)
+			send(g, page)
 			g.Abort()
 			return
 		}
@@ -167,6 +168,13 @@ func (m *Module) Init() error {
 			m.serveParts(g, one)
 		}
 	})
+	for path, script := range map[string][]byte{cardsPath: cardsJS, watchPath: watchJS} {
+		c.Router.GET(path, func(g *gin.Context) {
+			g.Header("Cache-Control", "no-cache")
+			g.Header("X-Content-Type-Options", "nosniff")
+			g.Data(http.StatusOK, "text/javascript; charset=utf-8", script)
+		})
+	}
 	for path := range c.Pages {
 		if !m.state.Load().pages[path].own {
 			c.Router.GET(path, func(g *gin.Context) { g.Status(http.StatusNotFound) }) // answered above
@@ -192,8 +200,21 @@ func (m *Module) ThemeCSS() string {
 // started [Private]: another value after a restart of the app.
 var started = time.Now().UnixNano()
 
+// Addresses of the scripts.
+const (
+	cardsPath = "/layout-ui/cards.js"
+	watchPath = "/layout-ui/watch.js"
+)
+
 // hotReload [Private]: reloads the page when the version is another one.
-const hotReload = `<script>setInterval(async()=>{if(!document.hidden)try{const r=await fetch(%q);if(r.ok&&await r.text()!==%q)location.reload()}catch{}},700)</script>`
+func (m *Module) hotReload() string {
+	return `<script src="` + watchPath + `" data-address="` + html.EscapeString(m.watch) + `" data-version="` + html.EscapeString(m.Version()) + `"></script>`
+}
+
+// cardData [Private]: the values for cards.js.
+func cardData(theme, title string) map[string]string {
+	return map[string]string{"mark": cardQuery, "title": title, "theme": theme, "css": CardCSS}
+}
 
 // Watch [Public]: open pages reload when the file or the app changes; address answers Version. Only while you develop, before the app starts.
 func (m *Module) Watch(address string) { m.watch = address }
@@ -435,7 +456,7 @@ func (m *Module) render(path string, page Page, pages map[string]Page, css strin
 		grid = fmt.Sprintf("--columns:%d;--rows:none;--row-height:%s;--gap:%s;--max:%s", page.Columns, page.RowHeight, page.Gap, page.MaxWidth)
 	}
 	var out bytes.Buffer
-	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(css), "AllCSS": css, "JS": template.JS(cardsJS), "CardCSS": CardCSS, "Query": cardQuery,
+	err = pageTemplate.Execute(&out, map[string]any{"Page": page, "Cards": cards, "Config": m.config, "CSS": template.CSS(css), "Data": cardData(css, page.Title), "JS": cardsPath,
 		"Grid": template.CSS(grid)})
 	return out.Bytes(), own, err
 }

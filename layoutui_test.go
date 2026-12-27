@@ -32,7 +32,7 @@ func TestPages(t *testing.T) {
 		return w.Body.String()
 	}
 	page := get("GET", "/profile")
-	for _, want := range []string{"data-own", `--col:1/span 8;--row:1/span 2`, `--col:9/span 4;--row:1/span 1;--height:36rem`, `data-ui="/comments?topic=a&amp;stars=1"`, "--rows:min-content 1fr;", `theme = ":root{--nz-round:7px}"`, "&lt;b&gt;"} {
+	for _, want := range []string{"data-own", `--col:1/span 8;--row:1/span 2`, `--col:9/span 4;--row:1/span 1;--height:36rem`, `data-ui="/comments?topic=a&amp;stars=1"`, "--rows:min-content 1fr;", `"theme":":root{--nz-round:7px}"`, `src="/layout-ui/cards.js"`, "&lt;b&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Error("missing ", want)
 		}
@@ -141,13 +141,13 @@ func TestFile(t *testing.T) {
 		}
 		m.looked.Store(0)
 	}
-	if _, page := get("/home"); strings.Contains(page, "setInterval") {
+	if _, page := get("/home"); strings.Contains(page, "watch.js") {
 		t.Error("hot reload without Watch")
 	}
 	m.Watch("/dev/version")
 	before := m.Version()
 	hand(`{"themeCSS":":root{--nz-bg:red}","pages":{"/new":{"items":[{"ui":"/a"}]}}}`)
-	if code, page := get("/new"); code != 200 || !strings.Contains(page, `fetch("/dev/version")`) || m.ThemeCSS() != ":root{--nz-bg:red}" || m.Version() == before {
+	if code, page := get("/new"); code != 200 || !strings.Contains(page, `data-address="/dev/version"`) || m.ThemeCSS() != ":root{--nz-bg:red}" || m.Version() == before {
 		t.Error("the file is not read again: ", code, m.ThemeCSS())
 	}
 	if code, _ := get("/home"); code != 404 {
@@ -223,10 +223,13 @@ func TestParts(t *testing.T) {
 	if strings.Contains(home, "iframe") || strings.Contains(home, "reviews") {
 		t.Error("the parts of another page: ", home)
 	}
-	for _, want := range []string{"[part~=product],::part(product){order:2}", "grid-column:span 6", `<iframe title="&lt;b&gt;" data-ui="/auctions?a=1&amp;b"`, `"></iframe></main>`, "new ResizeObserver"} {
+	for _, want := range []string{"[part~=product],::part(product){order:2}", "grid-column:span 6", `<iframe title="&lt;b&gt;" data-ui="/auctions?a=1&amp;b"`, `"></iframe></main>`, `id="nz-cards">{"`, `src="/layout-ui/cards.js"`} {
 		if !strings.Contains(product, want) {
 			t.Error("missing ", want)
 		}
+	}
+	if !strings.Contains(get("/layout-ui/cards.js", 200), "new ResizeObserver") || !strings.Contains(get("/layout-ui/watch.js", 200), "location.reload") {
+		t.Error("the scripts are not there")
 	}
 	if !strings.Contains(get("/stream", 201), `</style></head>`) {
 		t.Error("a page in two halves has no parts")

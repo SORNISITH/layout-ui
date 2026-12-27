@@ -18,7 +18,10 @@ import (
 )
 
 //go:embed web/cards.js
-var cardsJS string
+var cardsJS []byte
+
+//go:embed web/watch.js
+var watchJS []byte
 
 // AllPages [Public]: the key of Config.Parts for the pages without their own order.
 const AllPages = "*"
@@ -313,12 +316,12 @@ func (m *Module) serveParts(g *gin.Context, one placed) {
 		}
 	}
 	if one.cards != "" {
-		start, _ := json.Marshal([]string{cardQuery, m.config.CSS + m.ThemeCSS(), CardCSS})
+		start, _ := json.Marshal(cardData(m.config.CSS+m.ThemeCSS(), "-"))
 		put("</main>", one.cards)
-		put("</body>", `<script type="module">const [mark, theme, css] = `+string(start)+`, title = "-";`+cardsJS+`</script>`)
+		put("</body>", `<script type="application/json" id="nz-cards">`+string(start)+`</script><script type="module" src="`+cardsPath+`"></script>`)
 	}
 	if m.watch != "" && !g.Request.URL.Query().Has(EditQuery) {
-		put("</body>", fmt.Sprintf(hotReload, m.watch, m.Version()))
+		put("</body>", m.hotReload())
 	}
 	// the first one: a page can have </head> in a text or script
 	if at := bytes.Index(html, []byte("</head>")); at >= 0 {

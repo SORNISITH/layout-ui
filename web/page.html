@@ -19,9 +19,7 @@ main.even iframe{height:100%;max-height:none}
 <main{{if .Page.RowHeight}} class="even"{{end}} style="{{.Grid}}">
 {{range .Cards}}<iframe title="{{.Title}}" data-ui="{{if not .Own}}{{.Src}}{{end}}" data-height="{{.Height}}" data-css="{{.CSS}}" style="{{.Style}}"{{if .Wide}} class="wide"{{end}}{{if .Own}} data-own{{end}}></iframe>
 {{end}}</main>
-<script type="module">
-const mark = {{.Query}}, title = {{.Page.Title}}, theme = {{.AllCSS}}, css = {{.CardCSS}};
-{{.JS}}
-</script>
+<script type="application/json" id="nz-cards">{{.Data}}</script>
+<script type="module" src="{{.JS}}"></script>
 </body>
 </html>
