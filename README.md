@@ -4,39 +4,6 @@ Every block of a page is a component: move the navigation to the side, put two b
 
 ![layout-ui](screenshot.png)
 
-## Parts of a page
-
-```go
-layoutui.Config{Router: router, Parts: map[string][]layoutui.Part{
-	layoutui.AllPages: { // "*"
-		{Part: "navigation", Side: "left", Width: 2},
-		{Part: "content"},
-		{Part: "footer"},
-		{Part: "nav-cart", In: "navigation"}, // the cart first
-		{Part: "nav-logo", In: "navigation"},
-	},
-	"/": {
-		{Part: "categories", In: layoutui.Content, Width: 6}, // two blocks beside each other
-		{Part: "popular", In: layoutui.Content, Width: 6},
-		{UI: "/auctions", In: layoutui.Content}, // a page of another module
-		{Part: "new", In: layoutui.Content, Hide: true},
-	},
-}}
-```
-
-Or with the mouse: [layout-module-app](https://github.com/SORNISITH/layout-module-app).
-
-A module gives its blocks a name, nothing more:
-
-```html
-<header part="navigation"><a part="nav-logo">…</a><nav part="nav-links">…</nav></header>
-<main>
-  <section part="popular">…</section>
-  <section part="new">…</section>
-</main>
-<footer part="footer">…</footer>
-```
-
 ## Configuration
 
 ```go
@@ -100,6 +67,39 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | `Height` | `string` | as high as the UI, at most the window; `"full"` = no limit, with `RowHeight` the cards below move down; `"36rem"` = always this |
 | `Title` | `string` | the address; for screen readers |
 | `CSS` | `string` | none; for this card only |
+
+## Parts of a page
+
+```go
+layoutui.Config{Router: router, Parts: map[string][]layoutui.Part{
+	layoutui.AllPages: { // "*"
+		{Part: "navigation", Side: "left", Width: 2},
+		{Part: "content"},
+		{Part: "footer"},
+		{Part: "nav-cart", In: "navigation"}, // the cart first
+		{Part: "nav-logo", In: "navigation"},
+	},
+	"/": {
+		{Part: "categories", In: layoutui.Content, Width: 6}, // two blocks beside each other
+		{Part: "popular", In: layoutui.Content, Width: 6},
+		{UI: "/auctions", In: layoutui.Content}, // a page of another module
+		{Part: "new", In: layoutui.Content, Hide: true},
+	},
+}}
+```
+
+Or with the mouse: [layout-module-app](https://github.com/SORNISITH/layout-module-app).
+
+A module gives its blocks a name, nothing more:
+
+```html
+<header part="navigation"><a part="nav-logo">…</a><nav part="nav-links">…</nav></header>
+<main>
+  <section part="popular">…</section>
+  <section part="new">…</section>
+</main>
+<footer part="footer">…</footer>
+```
 
 ## Custom
 
