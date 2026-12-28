@@ -238,7 +238,7 @@ func TestParts(t *testing.T) {
 		t.Error("an answer without parts changed")
 	}
 	for name, parts := range map[string][]Part{
-		"css": {{Part: "a}b"}}, "twice": {{Part: "a"}, {Part: "a"}}, "both": {{Part: "a", UI: "/b"}}, "none": {{}}, "wide": {{Part: "a", Width: 13}}, "side": {{Part: "a", Side: "top"}},
+		"css": {{Part: "a}b"}}, "twice": {{Part: "a"}, {Part: "a"}}, "both": {{Part: "a", UI: "/b"}}, "none": {{}}, "wide": {{Part: "a", Width: 13}}, "wide phone": {{Part: "a", In: Content, Phone: 13}}, "tablet": {{Part: "a", In: Content, Tablet: -1}}, "side": {{Part: "a", Side: "top"}},
 		"two left": {{Part: "a", Side: "left"}, {Part: "b", Side: "left"}}, "no space": {{Part: "a", Side: "left", Width: 6}, {Part: "b", Side: "right", Width: 6}}, "other site": {{UI: "//evil.example.com", In: Content}}, "card in bar": {{UI: "/b", In: "navigation"}}, "area": {{Part: "a", In: "x y"}},
 		"height": {{UI: "/b", In: Content, Height: "1px;}"}}, "side in bar": {{Part: "a", In: "navigation", Side: "left"}},
 	} {
@@ -278,5 +278,26 @@ func TestPartsSavedCopy(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s: %d, want %d", accept, w.Code, want)
 		}
+	}
+}
+
+func TestSmallScreens(t *testing.T) {
+	m := New(Config{})
+	css := func(part Part) string {
+		t.Helper()
+		part.Part, part.In = "a", Content
+		text, _, err := m.Preview("/x", map[string][]Part{"/x": {part, {Part: "b", In: Content}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if text := css(Part{Width: 6}); strings.Contains(text, tabletScreen) || strings.Contains(text, phoneScreen) {
+		t.Error("small screens changed without Tablet and Phone", text)
+	}
+	text := css(Part{Phone: 6, Height: "20rem"})
+	_, phone, _ := strings.Cut(text, phoneScreen)
+	if strings.Contains(text, tabletScreen) || !strings.Contains(phone, "::part(a){grid-column:span 6}") || !strings.Contains(phone, "::part(b){grid-column:span 12}") || !strings.Contains(text, "min-height:20rem") {
+		t.Error(text)
 	}
 }

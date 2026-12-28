@@ -40,10 +40,12 @@ err := layoutui.New(layoutui.Config{Router: router, Pages: map[string]layoutui.P
 | `UI` | `string` | address of another page, only in the content |
 | `In` | `string` | the page itself; `"content"`, `"navigation"`, `"footer"` |
 | `Width` | `int` | all 12 columns; at the side `2` |
+| `Tablet`, `Phone` | `int` | all 12 columns; in `content`, from 600 to 959 px and below 600 px |
 | `Side` | `string` | none; `"left"`, `"right"`: stays there when you scroll |
 | `Hide` | `bool` | `false` |
 | `Push` | `bool` | `false`; to the right end of a bar |
-| `Title`, `Height`, `CSS` | `string` | only with `UI`, see Item |
+| `Height` | `string` | as high as needed; `"36rem"`: a part in `content` is at least this high, a `UI` always |
+| `Title`, `CSS` | `string` | only with `UI`, see Item |
 
 ### Page
 

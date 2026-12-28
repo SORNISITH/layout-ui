@@ -30,8 +30,10 @@ const AllPages = "*"
 const Content = "content"
 
 const (
-	partColumns = 12
-	wideScreen  = "@media(min-width:60rem)"
+	partColumns  = 12
+	wideScreen   = "@media(min-width:60rem)"
+	tabletScreen = "@media(min-width:37.5rem) and (max-width:59.99rem)"
+	phoneScreen  = "@media(max-width:37.49rem)"
 )
 
 var (
@@ -45,11 +47,13 @@ type Part struct {
 	UI     string `json:"ui,omitempty"`     // "/auctions": a card in "content", instead of Part
 	In     string `json:"in,omitempty"`     // "" = the page | "content" | "navigation": where it lives
 	Width  int    `json:"width,omitempty"`  // 1 to 12 columns, all (default); in the page and in "content"
+	Tablet int    `json:"tablet,omitempty"` // 1 to 12 columns from 600 to 959 px, all (default); in "content"
+	Phone  int    `json:"phone,omitempty"`  // 1 to 12 columns below 600 px, all (default); in "content"
 	Side   string `json:"side,omitempty"`   // "left" | "right": beside all others, with Width
 	Hide   bool   `json:"hide,omitempty"`   // true: not shown
 	Push   bool   `json:"push,omitempty"`   // true: this one and the next go to the right end of a bar
 	Title  string `json:"title,omitempty"`  // of a card, for screen readers
-	Height string `json:"height,omitempty"` // of a card: "" = as high as the UI | "36rem"
+	Height string `json:"height,omitempty"` // in "content": "" = as high as needed | "36rem": a card is always this high, a part at least
 	CSS    string `json:"css,omitempty"`    // of a card
 }
 
@@ -127,6 +131,8 @@ func placeAreas(path string, areas map[string][]Part, pages map[string]Page) (pl
 				return fail("is there two times")
 			case part.Width < 0 || part.Width > partColumns || part.Side != "" && part.Width >= partColumns:
 				return fail("Width is 1 to 12, less beside others")
+			case min(part.Tablet, part.Phone) < 0 || max(part.Tablet, part.Phone) > partColumns:
+				return fail("Tablet and Phone are 1 to 12")
 			case part.Side != "" && part.Side != "left" && part.Side != "right", part.Side != "" && (sides[part.Side] || area != "" && area != Content || part.Part == Content):
 				return fail(`Side is "left" or "right", one of each, in the page or in content`)
 			case part.Height != "" && !length.MatchString(part.Height):
@@ -264,9 +270,28 @@ func placeContent(css *strings.Builder, parts []Part) {
 		fmt.Fprintf(css, "%s{order:%d", part.selector(), order)
 		if part.Height != "" {
 			fmt.Fprintf(css, ";--height:%s", part.Height)
+			if part.UI == "" {
+				fmt.Fprintf(css, ";min-height:%s", part.Height)
+			}
 		}
 		fmt.Fprintf(css, "}%s{%s{grid-column:%s}}", wideScreen, part.selector(), column)
 	}
+	placeSmall(css, tabletScreen, parts, func(p Part) int { return p.Tablet })
+	placeSmall(css, phoneScreen, parts, func(p Part) int { return p.Phone })
+}
+
+// placeSmall [Private]: the widths on tablets or phones; without one the blocks stay below each other.
+func placeSmall(css *strings.Builder, screen string, parts []Part, width func(Part) int) {
+	if !slices.ContainsFunc(parts, func(p Part) bool { return width(p) > 0 }) {
+		return
+	}
+	fmt.Fprintf(css, "%s{main:not([hidden]){display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--nz-gap,12px);align-content:start}main>*{grid-column:1/-1}", screen)
+	for _, part := range parts {
+		if !part.Hide {
+			fmt.Fprintf(css, "%s{grid-column:span %d}", part.selector(), cmp.Or(width(part), partColumns))
+		}
+	}
+	css.WriteString("}")
 }
 
 // placeBar [Private]: the order inside a bar or a footer; phones keep the order of the module.
