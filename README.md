@@ -1,5 +1,7 @@
 # layout-ui: Many UIs on one page for Go
 
+**[Example](https://sornisith.github.io/example/layout-ui)**
+
 Every block of a page is a component: move the navigation to the side, put two blocks beside each other, hide one. It also places the pages of your UI modules as cards on one grid. A page can be the parent: it keeps its own UI, sets where it goes, and puts other UIs beside it. Every UI still works alone on its own address.
 
 ![layout-ui](screenshot.png)
